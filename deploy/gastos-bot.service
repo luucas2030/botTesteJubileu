@@ -1,0 +1,19 @@
+[Unit]
+Description=Projeto GASTOS - bot do Telegram
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+User=gastos
+Group=gastos
+StateDirectory=gastos
+StateDirectoryMode=0700
+UMask=0077
+EnvironmentFile=/etc/gastos-bot.env
+Environment=GASTOS_DB=/var/lib/gastos/gastos.sqlite3
+ExecStart=/opt/gastos/gastos-bot
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
