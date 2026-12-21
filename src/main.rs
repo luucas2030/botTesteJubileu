@@ -1,9 +1,8 @@
 mod access;
 mod bot;
-mod report;
-mod store;
 
 use anyhow::{Context, Result};
+use gastos_bot::{report, store};
 use std::{env, path::PathBuf};
 use teloxide::prelude::*;
 

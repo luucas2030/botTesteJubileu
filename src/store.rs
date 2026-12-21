@@ -206,6 +206,10 @@ pub struct DetailRow {
 
 impl Store {
     pub fn open(path: PathBuf) -> Result<Self> {
+        anyhow::ensure!(
+            rusqlite::version_number() >= 3_051_003,
+            "SQLite sem a correção WAL requerida"
+        );
         if let Some(parent) = path
             .parent()
             .filter(|parent| !parent.as_os_str().is_empty())
@@ -217,7 +221,7 @@ impl Store {
         connection.execute_batch("PRAGMA journal_mode = WAL;")?;
         let tx = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let version: i64 = tx.pragma_query_value(None, "user_version", |row| row.get(0))?;
-        anyhow::ensure!(version <= 1, "Versão do cofre incompatível: {version}");
+        anyhow::ensure!(version <= 2, "Versão do cofre incompatível: {version}");
         if version == 0 {
             tx.execute_batch(
                 "CREATE TABLE expenses_v1 (
@@ -258,13 +262,18 @@ impl Store {
                  telegram_id INTEGER NOT NULL
              );",
         )?;
+        if version < 2 {
+            tx.execute_batch(include_str!("../migrations/002_finance.sql"))?;
+            tx.pragma_update(None, "user_version", 2)?;
+        }
         tx.commit()?;
         Ok(store)
     }
 
-    fn connection(&self) -> Result<Connection> {
+    pub(crate) fn connection(&self) -> Result<Connection> {
         let connection = Connection::open(&self.0)?;
         connection.busy_timeout(Duration::from_secs(5))?;
+        connection.pragma_update(None, "foreign_keys", true)?;
         Ok(connection)
     }
 
@@ -323,7 +332,7 @@ impl Store {
                      VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 'draft')",
                 )?;
                 for (index, expense) in expenses.into_iter().enumerate() {
-                    let row = statement.insert(params![chat, source_message, index, expense.date.unwrap_or(date).to_string(),
+                    let row = statement.insert(params![chat, source_message, i64::try_from(index)?, expense.date.unwrap_or(date).to_string(),
                         expense.amount, expense.category, expense.description])?;
                     if index == 0 {
                         id = Some(row);
@@ -440,7 +449,7 @@ impl Store {
                         chat,
                         start.to_string(),
                         end.to_string(),
-                        TABLE_PAGE_SIZE,
+                        TABLE_PAGE_SIZE as i64,
                         offset
                     ],
                     |row| {

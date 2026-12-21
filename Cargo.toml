@@ -9,6 +9,6 @@ chrono = "0.4"
 chrono-tz = "0.10"
 image = { version = "0.25", default-features = false, features = ["png"] }
 plotters = { version = "0.3.7", default-features = false, features = ["bitmap_backend", "histogram", "ttf"] }
-rusqlite = { version = "0.37", features = ["bundled"] }
+rusqlite = { version = "0.44", features = ["bundled"] }
 teloxide = { version = "0.17", default-features = false, features = ["ctrlc_handler", "rustls"] }
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
