@@ -1,0 +1,21 @@
+\set cliente random(1, 50)
+\set evento random(1, 10)
+BEGIN;
+WITH novo AS (
+    INSERT INTO somma.messages (business_id, channel, account_key, conversation_key,
+        event_key, sender_key, received_at, content_kind, contract_version)
+    SELECT business_id, 'manual', 'sandbox', 'teste-de-carga', 'qa-' || CAST(:evento AS text),
+           'qa', current_timestamp::text, 'text', 1
+    FROM somma_sandbox.clientes WHERE cliente_id = :cliente
+    ON CONFLICT (business_id, channel, account_key, conversation_key, event_key) DO NOTHING
+    RETURNING business_id, id
+)
+INSERT INTO somma.operations (business_id, source_message_id, line_number, kind, state,
+    operation_date, description, currency, total_cents)
+SELECT business_id, id, 0, 'expense', 'pending', current_date, 'Despesa fictícia de QA', 'BRL', 321
+FROM novo;
+SELECT count(*), sum(signed_cents)
+FROM somma.cash_movements
+WHERE business_id = (SELECT business_id FROM somma_sandbox.clientes WHERE cliente_id = :cliente)
+  AND movement_date >= current_date - 30;
+COMMIT;
