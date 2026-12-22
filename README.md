@@ -4,6 +4,8 @@ Primeira estrutura executável em Rust: Telegram por long polling, registro de g
 
 O [modelo de dados da Fase 1 do CAIXA TR3S](docs/fase-01-estrutura-dados.md) contém o esquema, o contrato de captação e uma base fictícia para consultar no SQLite.
 
+A publicação automática pela `main` e a configuração do webhook estão no [guia do Cloud Run](deploy/cloud-run.md).
+
 ## Configurar no Debian
 
 Instale Rust estável e os pré-requisitos de compilação e fontes:

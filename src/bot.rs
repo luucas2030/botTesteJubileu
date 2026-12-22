@@ -152,7 +152,7 @@ pub async fn callback(bot: Bot, query: CallbackQuery, access: Access, store: Sto
                 };
                 let status = store.resolve(chat.0, id, *action == "confirm").await?;
                 let text = match (status.as_deref(), *action) {
-                    (Some("confirmed"), _) => "Registro confirmado no cofre local.",
+                    (Some("confirmed"), _) => "Registro confirmado.",
                     (Some("cancelled"), "correct") => INSTRUCTIONS,
                     (Some("cancelled"), _) => "Rascunho cancelado.",
                     _ => "Rascunho não encontrado.",

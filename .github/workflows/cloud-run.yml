@@ -1,0 +1,85 @@
+name: Bot Rust — testes e Cloud Run
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Instalar dependências
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y pkg-config libfontconfig1-dev fonts-dejavu-core
+          rustup toolchain install 1.100.1 --profile minimal
+          rustup component add rustfmt --toolchain 1.100.1
+      - run: cargo +1.100.1 fmt --check
+      - run: cargo +1.100.1 test --locked --all-targets
+
+  deploy:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: test
+    runs-on: ubuntu-latest
+    environment: production
+    concurrency:
+      group: somma-cloud-run
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      PROJECT: ${{ vars.GCP_PROJECT_ID }}
+      REGION: ${{ vars.GCP_REGION }}
+      REPOSITORY: ${{ vars.GCP_ARTIFACT_REPOSITORY }}
+      SERVICE: ${{ vars.CLOUD_RUN_SERVICE }}
+      RUNTIME_ACCOUNT: ${{ vars.CLOUD_RUN_RUNTIME_SERVICE_ACCOUNT }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Validar configuração
+        run: |
+          for name in PROJECT REGION REPOSITORY SERVICE RUNTIME_ACCOUNT; do
+            if [[ -z "${!name}" ]]; then
+              echo "::error::Variável do Cloud Run ausente: ${name}"
+              exit 1
+            fi
+          done
+      - uses: google-github-actions/auth@v3
+        with:
+          workload_identity_provider: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ vars.GCP_DEPLOY_SERVICE_ACCOUNT }}
+      - uses: google-github-actions/setup-gcloud@v3
+      - name: Publicar imagem
+        run: |
+          registry="${REGION}-docker.pkg.dev"
+          image="${registry}/${PROJECT}/${REPOSITORY}/${SERVICE}:${GITHUB_SHA}"
+          gcloud auth configure-docker "$registry" --quiet
+          docker build --tag "$image" .
+          docker push "$image"
+          echo "IMAGE=$image" >> "$GITHUB_ENV"
+      - name: Atualizar serviço no Cloud Run
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          main_sha=$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/heads/main" --jq '.object.sha')
+          if [[ "$main_sha" != "$GITHUB_SHA" ]]; then
+            echo "A main já avançou; o deploy fica a cargo do workflow mais recente."
+            exit 0
+          fi
+          gcloud run deploy "$SERVICE" \
+            --project "$PROJECT" --region "$REGION" --image "$IMAGE" \
+            --service-account "$RUNTIME_ACCOUNT" --allow-unauthenticated \
+            --port 8080 --cpu 1 --memory 512Mi --concurrency 8 \
+            --timeout 60s --max-instances 3 \
+            --update-env-vars GASTOS_TELEGRAM_MODE=webhook \
+            --update-secrets TELOXIDE_TOKEN=somma-telegram-token:latest,TELEGRAM_WEBHOOK_SECRET=somma-webhook-secret:latest,GASTOS_USER_ID=somma-telegram-owner:latest,GASTOS_DATABASE_URL=somma-database-url:latest
+          url=$(gcloud run services describe "$SERVICE" --project "$PROJECT" --region "$REGION" --format='value(status.url)')
+          curl --fail --silent --show-error --retry 3 "$url/healthz"
