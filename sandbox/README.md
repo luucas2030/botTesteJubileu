@@ -27,3 +27,17 @@ psql -d somma_sandbox -v ON_ERROR_STOP=1 -f sandbox/qa.sql
 ```
 
 Comece por `somma_sandbox.clientes`, `somma_sandbox.resultado`, `somma_sandbox.fichas_tecnicas` e `somma_sandbox.saldo_estoque`. Compare `somma.cash_movements` com `somma.open_payments` para separar o caixa efetivo dos valores a receber. As fichas técnicas e o estoque deste exemplo pertencem ao sandbox; o script não é uma migração do Supabase hospedado.
+
+Para ver quanto o preço de cada prato variou na primeira churrascaria:
+
+```sql
+SELECT i.description AS prato, min(i.unit_price_cents) AS minimo_centavos,
+       max(i.unit_price_cents) AS maximo_centavos,
+       count(DISTINCT i.unit_price_cents) AS precos_distintos
+FROM somma.operation_items i
+JOIN somma.operations o ON (o.business_id, o.id) = (i.business_id, i.operation_id)
+JOIN somma_sandbox.clientes c ON c.business_id = i.business_id
+WHERE c.cliente_id = 1 AND o.kind = 'sale' AND o.state = 'confirmed'
+GROUP BY i.description
+ORDER BY i.description;
+```
