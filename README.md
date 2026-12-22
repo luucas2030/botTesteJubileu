@@ -67,4 +67,4 @@ sudo systemctl enable --now gastos-bot
 sudo journalctl -u gastos-bot -f
 ```
 
-Esta versão grava somente no cofre SQLite. OCR, transcrição, exclusão de mídia após processamento e sincronização com o Firefly III são integrações futuras. Fotos e áudios não são baixados pelo bot nesta versão.
+O bot usa SQLite por padrão. Para usar PostgreSQL no Supabase e preservar o histórico, siga o [guia da migração para o Somma](docs/migracao-supabase.md). OCR, transcrição, exclusão de mídia após processamento e sincronização com o Firefly III são integrações futuras. Fotos e áudios não são baixados pelo bot nesta versão.

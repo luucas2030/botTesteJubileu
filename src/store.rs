@@ -4,7 +4,13 @@ use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use std::{path::PathBuf, time::Duration};
 
 #[derive(Clone)]
-pub struct Store(PathBuf);
+pub struct Store(Backend);
+
+#[derive(Clone)]
+enum Backend {
+    Sqlite(PathBuf),
+    Postgres(sqlx_postgres::PgPool),
+}
 
 pub struct Expense {
     pub amount: i64,
@@ -27,7 +33,12 @@ mod tests {
     }
 
     async fn check_reports(path: PathBuf) -> Result<()> {
-        Connection::open(&path)?.execute_batch(
+        create_legacy_fixture(&path)?;
+        check_bot_storage(Store::open(path)?).await
+    }
+
+    fn create_legacy_fixture(path: &std::path::Path) -> Result<()> {
+        Connection::open(path)?.execute_batch(
             "CREATE TABLE expenses (
                 id INTEGER PRIMARY KEY, chat INTEGER, source_message INTEGER,
                 purchase_date TEXT, amount INTEGER, category TEXT, description TEXT, status TEXT,
@@ -38,7 +49,31 @@ mod tests {
                 (8, 101, 2, '2026-12-13', 250, 'Mercado', 'Gasto anterior', 'confirmed'),
                 (9, 101, 3, '2026-12-13', 300, 'Mercado', 'Rascunho anterior', 'draft');",
         )?;
-        let store = Store::open(path)?;
+        Ok(())
+    }
+
+    #[tokio::test]
+    #[ignore = "requer PostgreSQL local descartável com a migração aplicada"]
+    async fn postgres_import_preserves_legacy_and_bot_reports() -> Result<()> {
+        let path = std::env::temp_dir().join(format!(
+            "gastos-postgres-test-{}.sqlite",
+            std::process::id()
+        ));
+        let result = async {
+            create_legacy_fixture(&path)?;
+            let import_url = std::env::var("GASTOS_IMPORT_DATABASE_URL")?;
+            crate::sqlite_import::run(&path, &import_url, false).await?;
+            crate::sqlite_import::run(&path, &import_url, true).await?;
+            crate::sqlite_import::run(&path, &import_url, true).await?;
+            let store = Store::open_postgres(&std::env::var("GASTOS_DATABASE_URL")?).await?;
+            check_bot_storage(store).await
+        }
+        .await;
+        std::fs::remove_file(path)?;
+        result
+    }
+
+    async fn check_bot_storage(store: Store) -> Result<()> {
         assert!(!store.is_tester(102).await?);
         assert!(store.claim_tester(102).await?);
         assert!(store.claim_tester(102).await?);
@@ -205,6 +240,19 @@ pub struct DetailRow {
 }
 
 impl Store {
+    pub async fn open_postgres(url: &str) -> Result<Self> {
+        let pool = crate::postgres::connect(url).await?;
+        sqlx_core::query::query("SELECT id FROM somma.expenses LIMIT 0")
+            .execute(&pool)
+            .await
+            .context("Esquema do Somma indisponível para o bot")?;
+        sqlx_core::query::query("SELECT slot FROM somma.test_access LIMIT 0")
+            .execute(&pool)
+            .await
+            .context("Tabela de acesso do Somma indisponível para o bot")?;
+        Ok(Self(Backend::Postgres(pool)))
+    }
+
     pub fn open(path: PathBuf) -> Result<Self> {
         anyhow::ensure!(
             rusqlite::version_number() >= 3_051_003,
@@ -216,7 +264,7 @@ impl Store {
         {
             std::fs::create_dir_all(parent)?;
         }
-        let store = Self(path);
+        let store = Self(Backend::Sqlite(path));
         let mut connection = store.connection()?;
         connection.execute_batch("PRAGMA journal_mode = WAL;")?;
         let tx = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -271,13 +319,19 @@ impl Store {
     }
 
     pub(crate) fn connection(&self) -> Result<Connection> {
-        let connection = Connection::open(&self.0)?;
+        let Backend::Sqlite(path) = &self.0 else {
+            anyhow::bail!("O contrato financeiro M1.02 ainda requer SQLite");
+        };
+        let connection = Connection::open(path)?;
         connection.busy_timeout(Duration::from_secs(5))?;
         connection.pragma_update(None, "foreign_keys", true)?;
         Ok(connection)
     }
 
     pub async fn is_tester(&self, telegram_id: i64) -> Result<bool> {
+        if let Backend::Postgres(pool) = &self.0 {
+            return crate::postgres::is_tester(pool, telegram_id).await;
+        }
         let store = self.clone();
         tokio::task::spawn_blocking(move || {
             Ok(store.connection()?.query_row(
@@ -290,6 +344,9 @@ impl Store {
     }
 
     pub async fn claim_tester(&self, telegram_id: i64) -> Result<bool> {
+        if let Backend::Postgres(pool) = &self.0 {
+            return crate::postgres::claim_tester(pool, telegram_id).await;
+        }
         let store = self.clone();
         tokio::task::spawn_blocking(move || {
             let changed = store.connection()?.execute(
@@ -310,6 +367,10 @@ impl Store {
         date: NaiveDate,
         expenses: Vec<Expense>,
     ) -> Result<Option<i64>> {
+        if let Backend::Postgres(pool) = &self.0 {
+            return crate::postgres::draft(pool, chat, i64::from(source_message), date, expenses)
+                .await;
+        }
         let store = self.clone();
         tokio::task::spawn_blocking(move || {
             anyhow::ensure!(!expenses.is_empty(), "Lote de gastos vazio");
@@ -346,6 +407,9 @@ impl Store {
     }
 
     pub async fn resolve(&self, chat: i64, id: i64, confirm: bool) -> Result<Option<String>> {
+        if let Backend::Postgres(pool) = &self.0 {
+            return crate::postgres::resolve(pool, chat, id, confirm).await;
+        }
         let store = self.clone();
         tokio::task::spawn_blocking(move || {
             let connection = store.connection()?;
@@ -369,6 +433,9 @@ impl Store {
     }
 
     pub async fn totals(&self, chat: i64, start: NaiveDate, end: NaiveDate) -> Result<Totals> {
+        if let Backend::Postgres(pool) = &self.0 {
+            return crate::postgres::totals(pool, chat, start, end).await;
+        }
         let store = self.clone();
         tokio::task::spawn_blocking(move || {
             let mut connection = store.connection()?;
@@ -415,32 +482,13 @@ impl Store {
         kind: DetailKind,
         page: u32,
     ) -> Result<Vec<DetailRow>> {
+        if let Backend::Postgres(pool) = &self.0 {
+            return crate::postgres::details(pool, chat, start, end, kind, page).await;
+        }
         let store = self.clone();
         tokio::task::spawn_blocking(move || {
             let conn = store.connection()?;
-            let rows = if kind == DetailKind::Grouped {
-                "SELECT category, description, SUM(amount) AS amount, COUNT(*) AS quantity,
-                        MIN(id) AS row_id, MIN(purchase_date) AS purchase_date
-                 FROM filtered GROUP BY category, description"
-            } else {
-                "SELECT category, description, amount, 1 AS quantity, id AS row_id, purchase_date FROM filtered"
-            };
-            let order = match kind {
-                DetailKind::Grouped => "category, description, row_id",
-                DetailKind::Individual => "purchase_date, category, row_id",
-                DetailKind::Future => "purchase_date, row_id",
-            };
-            let sql = format!(
-                "WITH filtered AS (
-                     SELECT id, category, description, amount, purchase_date FROM expenses
-                     WHERE chat = ?1 AND status = 'confirmed' AND purchase_date BETWEEN ?2 AND ?3
-                 ), detail AS ({rows})
-                 SELECT category, description, amount, quantity,
-                        SUM(amount) OVER (PARTITION BY category),
-                        SUM(amount) OVER (), COUNT(*) OVER (), purchase_date,
-                        SUM(amount) OVER (PARTITION BY purchase_date)
-                 FROM detail ORDER BY {order} LIMIT ?4 OFFSET ?5"
-            );
+            let sql = details_sql(kind, "expenses");
             let offset = i64::from(page) * TABLE_PAGE_SIZE as i64;
             let rows = conn
                 .prepare(&sql)?
@@ -460,7 +508,7 @@ impl Store {
                             count: row.get(3)?,
                             category_total: row.get(4)?,
                             period_total: row.get(5)?,
-                        row_count: row.get(6)?,
+                            row_count: row.get(6)?,
                             date: row.get(7)?,
                             day_total: row.get(8)?,
                         })
@@ -471,4 +519,31 @@ impl Store {
         })
         .await?
     }
+}
+
+pub(crate) fn details_sql(kind: DetailKind, table: &str) -> String {
+    let rows = if kind == DetailKind::Grouped {
+        "SELECT category, description, CAST(SUM(amount) AS BIGINT) AS amount,
+                COUNT(*) AS quantity, MIN(id) AS row_id, MIN(purchase_date) AS purchase_date
+         FROM filtered GROUP BY category, description"
+    } else {
+        "SELECT category, description, amount, CAST(1 AS BIGINT) AS quantity,
+                id AS row_id, purchase_date FROM filtered"
+    };
+    let order = match kind {
+        DetailKind::Grouped => "category, description, row_id",
+        DetailKind::Individual => "purchase_date, category, row_id",
+        DetailKind::Future => "purchase_date, row_id",
+    };
+    format!(
+        "WITH filtered AS (
+             SELECT id, category, description, amount, purchase_date FROM {table}
+             WHERE chat = $1 AND status = 'confirmed' AND purchase_date BETWEEN $2 AND $3
+         ), detail AS ({rows})
+         SELECT category, description, amount, quantity,
+                CAST(SUM(amount) OVER (PARTITION BY category) AS BIGINT),
+                CAST(SUM(amount) OVER () AS BIGINT), COUNT(*) OVER (), purchase_date,
+                CAST(SUM(amount) OVER (PARTITION BY purchase_date) AS BIGINT)
+         FROM detail ORDER BY {order} LIMIT $4 OFFSET $5"
+    )
 }

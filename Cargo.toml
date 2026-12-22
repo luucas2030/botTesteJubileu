@@ -10,5 +10,7 @@ chrono-tz = "0.10"
 image = { version = "0.25", default-features = false, features = ["png"] }
 plotters = { version = "0.3.7", default-features = false, features = ["bitmap_backend", "histogram", "ttf"] }
 rusqlite = { version = "0.44", features = ["bundled"] }
+sqlx-core = { version = "0.8.6", features = ["_rt-tokio", "_tls-rustls-ring-native-roots"] }
+sqlx-postgres = { version = "0.8.6", features = ["chrono"] }
 teloxide = { version = "0.17", default-features = false, features = ["ctrlc_handler", "rustls"] }
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
