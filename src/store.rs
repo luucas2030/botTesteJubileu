@@ -66,6 +66,22 @@ mod tests {
             crate::sqlite_import::run(&path, &import_url, true).await?;
             crate::sqlite_import::run(&path, &import_url, true).await?;
             let store = Store::open_postgres(&std::env::var("GASTOS_DATABASE_URL")?).await?;
+            store
+                .record_telegram_update(1, 101, 100, "message", r#"{"text":"Compra"}"#)
+                .await?;
+            store
+                .record_telegram_update(1, 101, 100, "message", r#"{"text":"Outra compra"}"#)
+                .await?;
+            let Backend::Postgres(pool) = &store.0 else {
+                unreachable!("backend PostgreSQL obrigatório no teste");
+            };
+            let saved: Vec<String> = sqlx_core::query_scalar::query_scalar(
+                "SELECT payload ->> 'text' FROM somma.telegram_inbox
+                 WHERE bot_id = 1 AND chat_id = 101 AND update_id = 100",
+            )
+            .fetch_all(pool)
+            .await?;
+            assert_eq!(saved, ["Compra"]);
             check_bot_storage(store).await
         }
         .await;
@@ -250,7 +266,37 @@ impl Store {
             .execute(&pool)
             .await
             .context("Tabela de acesso do Somma indisponível para o bot")?;
+        sqlx_core::query::query("SELECT update_id FROM somma.telegram_inbox LIMIT 0")
+            .execute(&pool)
+            .await
+            .context("Aplique a migração da caixa de entrada do Telegram")?;
         Ok(Self(Backend::Postgres(pool)))
+    }
+
+    pub async fn record_telegram_update(
+        &self,
+        bot_id: i64,
+        chat_id: i64,
+        update_id: i64,
+        kind: &str,
+        payload: &str,
+    ) -> Result<()> {
+        let Backend::Postgres(pool) = &self.0 else {
+            anyhow::bail!("A captação do Telegram requer PostgreSQL");
+        };
+        sqlx_core::query::query(
+            "INSERT INTO somma.telegram_inbox (bot_id, chat_id, update_id, kind, payload)
+             VALUES ($1, $2, $3, $4, $5::text::jsonb)
+             ON CONFLICT (bot_id, chat_id, update_id) DO NOTHING",
+        )
+        .bind(bot_id)
+        .bind(chat_id)
+        .bind(update_id)
+        .bind(kind)
+        .bind(payload)
+        .execute(pool)
+        .await?;
+        Ok(())
     }
 
     pub fn open(path: PathBuf) -> Result<Self> {

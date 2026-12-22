@@ -4,6 +4,14 @@ O bot em Rust aceita `GASTOS_DATABASE_URL` para usar PostgreSQL. Sem essa variá
 
 A [migração SQL](../supabase/migrations/20261222002724_somma_private_postgres.sql) cria o esquema privado `somma`, com as tabelas do Telegram e a estrutura financeira da Fase 1. `expenses` e `test_access` mantêm seus IDs e estados; despesas antigas não são convertidas em pagamentos. A cópia também preserva registros da Fase 1, se existirem no SQLite. O fluxo atual do Telegram usa `expenses` e `test_access`; a API interna de gravação financeira M1.02 continua disponível em SQLite.
 
+Com `GASTOS_DATABASE_URL` configurada, o polling grava mensagens, edições e cliques de conversas privadas autorizadas em `somma.telegram_inbox`, antes de confirmar o recebimento ao Telegram. Reenvios da mesma atualização não criam uma segunda linha. Fotos, áudios e documentos ficam registrados com os metadados entregues pelo Telegram; os arquivos não são baixados. Argumentos de `/start` são ocultados. Uma edição é registrada para consulta, sem alterar automaticamente uma despesa. O fluxo SQLite continua disponível para os testes locais e não grava nessa caixa de entrada.
+
+Para conferir a captação no SQL Editor do Supabase:
+
+```sql
+SELECT kind, count(*) FROM somma.telegram_inbox GROUP BY kind ORDER BY kind;
+```
+
 ## Prévia e implantação
 
 1. Confirme o projeto de destino com `supabase db push --dry-run --remote --yes`. Depois da aprovação, `supabase db push --remote --yes` aplica a migração. Não é necessário publicar ajustes de Auth, Storage ou Functions para usar o PostgreSQL.

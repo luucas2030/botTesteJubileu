@@ -780,6 +780,7 @@ dependencies = [
  "image",
  "plotters",
  "rusqlite",
+ "serde_json",
  "sqlx-core",
  "sqlx-postgres",
  "teloxide",

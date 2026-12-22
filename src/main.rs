@@ -1,5 +1,6 @@
 mod access;
 mod bot;
+mod telegram_inbox;
 
 use anyhow::{Context, Result};
 use gastos_bot::{report, sqlite_import, store};
@@ -31,18 +32,24 @@ async fn main() -> Result<()> {
         .context("GASTOS_USER_ID deve ser um ID numérico do Telegram")?;
     anyhow::ensure!(owner > 0, "GASTOS_USER_ID deve ser positivo");
     let access = access::Access::from_env(UserId(owner))?;
-    let store = match env::var("GASTOS_DATABASE_URL") {
-        Ok(url) => store::Store::open_postgres(&url).await?,
+    let (store, postgres) = match env::var("GASTOS_DATABASE_URL") {
+        Ok(url) => (store::Store::open_postgres(&url).await?, true),
+        Err(env::VarError::NotPresent)
+            if env::var_os("GASTOS_REQUIRE_POSTGRES").is_some_and(|value| value == "1") =>
+        {
+            anyhow::bail!("Defina GASTOS_DATABASE_URL para iniciar o serviço do Debian");
+        }
         Err(env::VarError::NotPresent) => {
             let path = env::var_os("GASTOS_DB")
                 .map(PathBuf::from)
                 .unwrap_or_else(|| PathBuf::from("data/gastos.sqlite3"));
-            store::Store::open(path)?
+            (store::Store::open(path)?, false)
         }
         Err(error) => return Err(error).context("GASTOS_DATABASE_URL inválida"),
     };
     let bot = Bot::new(token);
-    bot.get_me()
+    let me = bot
+        .get_me()
         .await
         .context("Não foi possível autenticar o bot no Telegram")?;
     let webhook = bot
@@ -53,6 +60,9 @@ async fn main() -> Result<()> {
         webhook.url.is_none(),
         "O bot já tem um webhook ativo. Remova-o antes de iniciar o long polling."
     );
+    if postgres {
+        return telegram_inbox::poll(bot, me.id, access, store).await;
+    }
 
     let handler = dptree::entry()
         .branch(Update::filter_message().endpoint(bot::message))

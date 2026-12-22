@@ -11,6 +11,7 @@ StateDirectoryMode=0700
 UMask=0077
 EnvironmentFile=/etc/gastos-bot.env
 Environment=GASTOS_DB=/var/lib/gastos/gastos.sqlite3
+Environment=GASTOS_REQUIRE_POSTGRES=1
 ExecStart=/opt/gastos/gastos-bot
 Restart=on-failure
 RestartSec=5

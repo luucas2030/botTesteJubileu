@@ -2,6 +2,7 @@ use crate::{
     access::Access,
     report::{self, Chart, Period, brl},
     store::{DetailKind, Expense, Store, TABLE_PAGE_SIZE},
+    telegram_inbox::Capture,
 };
 use anyhow::Result;
 use chrono::{Datelike, Days, NaiveDate, Utc};
@@ -14,15 +15,28 @@ use teloxide::{
 const INSTRUCTIONS: &str = "Envie valor, categoria e descrição.\nExemplo: 42,90, Mercado, Compra da semana\nPara escolher a data: 20/12/2026 | 42,90 | Mercado | Compra\nSem data, vale a data da mensagem. Para vários gastos, envie um por linha ou separe-os com ponto.";
 
 pub async fn message(bot: Bot, msg: Message, access: Access, store: Store) -> Result<()> {
+    handle_message(bot, msg, access, store, None).await
+}
+
+pub async fn handle_message(
+    bot: Bot,
+    msg: Message,
+    access: Access,
+    store: Store,
+    capture: Option<Capture>,
+) -> Result<()> {
     let Some(user) = &msg.from else {
         return Ok(());
     };
     if !msg.chat.is_private() {
         return Ok(());
     }
-    if !access.allows(&store, user.id).await? {
+    if !Capture::check(&capture, access.allows(&store, user.id).await)? {
         let text = msg.text().unwrap_or_default();
-        if access.claim(&store, user.id, text).await? {
+        if Capture::check(&capture, access.claim(&store, user.id, text).await)? {
+            if let Some(capture) = capture {
+                capture.message(&store, &msg, false).await?;
+            }
             return send_menu(
                 &bot,
                 msg.chat.id,
@@ -38,6 +52,9 @@ pub async fn message(bot: Bot, msg: Message, access: Access, store: Store) -> Re
             .await?;
         }
         return Ok(());
+    }
+    if let Some(capture) = capture {
+        capture.message(&store, &msg, false).await?;
     }
 
     let Some(text) = msg.text().map(str::trim) else {
@@ -131,11 +148,26 @@ pub async fn message(bot: Bot, msg: Message, access: Access, store: Store) -> Re
 }
 
 pub async fn callback(bot: Bot, query: CallbackQuery, access: Access, store: Store) -> Result<()> {
+    handle_callback(bot, query, access, store, None).await
+}
+
+pub async fn handle_callback(
+    bot: Bot,
+    query: CallbackQuery,
+    access: Access,
+    store: Store,
+    capture: Option<Capture>,
+) -> Result<()> {
     let Some(msg) = query.regular_message() else {
         return Ok(());
     };
-    if !msg.chat.is_private() || !access.allows(&store, query.from.id).await? {
+    if !msg.chat.is_private()
+        || !Capture::check(&capture, access.allows(&store, query.from.id).await)?
+    {
         return Ok(());
+    }
+    if let Some(capture) = capture {
+        capture.callback(&store, &query, msg).await?;
     }
     bot.answer_callback_query(query.id.clone()).await?;
     let chat = msg.chat.id;

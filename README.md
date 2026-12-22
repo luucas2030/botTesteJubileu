@@ -54,7 +54,7 @@ sudo chmod 0600 /etc/gastos-bot.env
 sudoedit /etc/gastos-bot.env
 ```
 
-No arquivo `/etc/gastos-bot.env`, configure:
+No arquivo `/etc/gastos-bot.env`, configure também `GASTOS_DATABASE_URL` com a URL do login do bot no Supabase. A unidade do Debian exige PostgreSQL para evitar iniciar em SQLite por falta de configuração. Mantenha `TELOXIDE_TOKEN` e `GASTOS_USER_ID` nesse mesmo arquivo.
 
 ```ini
 TELOXIDE_TOKEN=token_do_bot
