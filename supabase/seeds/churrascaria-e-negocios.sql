@@ -1,5 +1,5 @@
-\set ON_ERROR_STOP on
-BEGIN;
+DO $seed$
+BEGIN
 
 CREATE SCHEMA somma_sandbox;
 REVOKE ALL ON SCHEMA somma_sandbox FROM PUBLIC;
@@ -302,4 +302,5 @@ INSERT INTO somma.operation_history(business_id, operation_id, revision, event, 
 SELECT business_id, id, 1, 'created', 'sandbox', operation_date || 'T12:00:00-03:00'
 FROM operacoes;
 
-COMMIT;
+END;
+$seed$;

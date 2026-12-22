@@ -28,6 +28,8 @@ psql -d somma_sandbox -v ON_ERROR_STOP=1 -f sandbox/qa.sql
 
 Comece por `somma_sandbox.clientes`, `somma_sandbox.resultado`, `somma_sandbox.fichas_tecnicas` e `somma_sandbox.saldo_estoque`. Compare `somma.cash_movements` com `somma.open_payments` para separar o caixa efetivo dos valores a receber. As fichas técnicas e o estoque deste exemplo pertencem ao sandbox; o script não é uma migração do Supabase hospedado.
 
+No projeto de testes Somma, a carga está no [seed do Supabase](../supabase/seeds/churrascaria-e-negocios.sql). Ela é incluída explicitamente com `supabase db push --remote --include-seed --skip-vault`; o `db push` sem `--include-seed` publica apenas as migrações. O seed espera um destino em que o esquema `somma_sandbox` ainda não existe.
+
 Para ver quanto o preço de cada prato variou na primeira churrascaria:
 
 ```sql

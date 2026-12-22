@@ -41,7 +41,7 @@ psql_teste() {
 
 psql_teste -c 'CREATE ROLE anon; CREATE ROLE authenticated; CREATE ROLE service_role;'
 psql_teste -1 < supabase/migrations/20261222002724_somma_private_postgres.sql
-psql_teste < sandbox/churrascaria-e-negocios.sql
+psql_teste < supabase/seeds/churrascaria-e-negocios.sql
 psql_teste < sandbox/qa.sql
 psql_teste -c 'ANALYZE;'
 docker exec "$container" pg_dump -U postgres -Fc --no-owner --no-acl \
