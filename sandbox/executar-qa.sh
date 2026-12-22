@@ -54,7 +54,7 @@ psql_teste -d somma_restore < sandbox/qa.sql
 
 docker cp sandbox/carga.pgbench "$container:/tmp/carga.pgbench"
 docker exec "$container" pgbench -U postgres -n -c "${QA_CLIENTES:-12}" -j "${QA_THREADS:-4}" \
-    -T "${QA_SEGUNDOS:-12}" -P 4 -f /tmp/carga.pgbench
+    -T "${QA_SEGUNDOS:-12}" -P 4 -f /tmp/carga.pgbench postgres
 psql_teste <<'SQL'
 DO $$
 BEGIN
